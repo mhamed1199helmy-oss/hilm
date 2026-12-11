@@ -7,10 +7,13 @@ import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
+import android.hardware.GeomagneticField
 import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.Surface
+import android.view.WindowManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -68,12 +71,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Calendar
 import kotlinx.coroutines.delay
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
@@ -105,7 +110,6 @@ class MainActivity : ComponentActivity() {
                     val version = tick.intValue
                     AppRoot(
                         onPickAudio = { pickAudio.launch(arrayOf("audio/*")) },
-                        onTestSound = { AdhanService.preview(this) },
                         onChanged = { tick.intValue = tick.intValue + 1 },
                         onAskNotifications = { askNotificationPermission() },
                         version = version
@@ -127,7 +131,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppRoot(
     onPickAudio: () -> Unit,
-    onTestSound: () -> Unit,
     onChanged: () -> Unit,
     onAskNotifications: () -> Unit,
     version: Int
@@ -162,7 +165,6 @@ private fun AppRoot(
                 SettingsScreen(
                     version = version,
                     onPickAudio = onPickAudio,
-                    onTestSound = onTestSound,
                     onChanged = onChanged,
                     onAskNotifications = onAskNotifications
                 )
@@ -367,96 +369,380 @@ private fun openExactAlarmSettings(ctx: Context) {
 }
 
 @Composable
+private const val SENSOR_WORKING = 0
+private const val SENSOR_MISSING = 1
+private const val SENSOR_FALLBACK = 2
+
+/** Low-pass filter so the compass needle does not jitter. */
+private fun lowPass(current: FloatArray?, input: FloatArray): FloatArray {
+    if (current == null) return input.clone()
+    val out = FloatArray(3)
+    for (i in 0 until 3) out[i] = current[i] + 0.15f * (input[i] - current[i])
+    return out
+}
+
+@Composable
 private fun QiblaScreen() {
     val ctx = LocalContext.current
-    var azimuth by remember { mutableFloatStateOf(-1f) }
-
-    DisposableEffect(Unit) {
-        val manager = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        val sensor = manager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-        val listener = object : SensorEventListener {
-            override fun onSensorChanged(event: SensorEvent) {
-                val rotation = FloatArray(9)
-                SensorManager.getRotationMatrixFromVector(rotation, event.values)
-                val orientation = FloatArray(3)
-                SensorManager.getOrientation(rotation, orientation)
-                var degrees = Math.toDegrees(orientation[0].toDouble()).toFloat()
-                if (degrees < 0f) degrees += 360f
-                azimuth = degrees
-            }
-
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
-        }
-        if (manager != null && sensor != null) {
-            manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
-        }
-        onDispose {
-            if (manager != null) manager.unregisterListener(listener)
+    val lat = Prefs.lat(ctx)
+    val lon = Prefs.lon(ctx)
+    val qibla = PrayerEngine.qibla(lat, lon).toFloat()
+    // The qibla bearing is measured from true north while the sensors report magnetic
+    // north, so the phone's heading has to be corrected by the local declination.
+    val declination = remember(lat, lon) {
+        try {
+            GeomagneticField(lat.toFloat(), lon.toFloat(), 0f, System.currentTimeMillis()).declination
+        } catch (e: Exception) {
+            0f
         }
     }
 
-    val qibla = PrayerEngine.qibla(Prefs.lat(ctx), Prefs.lon(ctx)).toFloat()
-    val hasSensor = azimuth >= 0f
-    val needle = qibla - (if (hasSensor) azimuth else 0f)
+    var heading by remember { mutableFloatStateOf(Float.NaN) }
+    var accuracy by remember { mutableIntStateOf(SensorManager.SENSOR_STATUS_ACCURACY_HIGH) }
+    var sensorState by remember { mutableIntStateOf(SENSOR_WORKING) }
+
+    DisposableEffect(Unit) {
+        val manager = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val rotationSensor = manager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        val accelSensor = manager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val magSensor = manager?.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+        val usable = rotationSensor != null || (accelSensor != null && magSensor != null)
+
+        if (manager == null || !usable) {
+            sensorState = SENSOR_MISSING
+            onDispose { }
+        } else {
+            val rotationMatrix = FloatArray(9)
+            val remapped = FloatArray(9)
+            val orientation = FloatArray(3)
+            var gravity: FloatArray? = null
+            var geomagnetic: FloatArray? = null
+            var smoothed = Float.NaN
+
+            fun screenRotation(): Int = try {
+                (ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.rotation
+            } catch (e: Exception) {
+                Surface.ROTATION_0
+            }
+
+            fun remapToScreen() {
+                when (screenRotation()) {
+                    Surface.ROTATION_90 -> SensorManager.remapCoordinateSystem(
+                        rotationMatrix, SensorManager.AXIS_Y, SensorManager.AXIS_MINUS_X, remapped
+                    )
+                    Surface.ROTATION_180 -> SensorManager.remapCoordinateSystem(
+                        rotationMatrix, SensorManager.AXIS_MINUS_X, SensorManager.AXIS_MINUS_Y, remapped
+                    )
+                    Surface.ROTATION_270 -> SensorManager.remapCoordinateSystem(
+                        rotationMatrix, SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X, remapped
+                    )
+                    else -> System.arraycopy(rotationMatrix, 0, remapped, 0, 9)
+                }
+            }
+
+            fun publishHeading() {
+                SensorManager.getOrientation(remapped, orientation)
+                val magnetic = (Math.toDegrees(orientation[0].toDouble()).toFloat() + 360f) % 360f
+                val trueNorth = (magnetic + declination + 360f) % 360f
+                smoothed = if (smoothed.isNaN()) trueNorth else {
+                    var delta = trueNorth - smoothed
+                    if (delta > 180f) delta -= 360f
+                    if (delta < -180f) delta += 360f
+                    (smoothed + delta * 0.25f + 360f) % 360f
+                }
+                heading = smoothed
+            }
+
+            fun fromAccelAndMag() {
+                val g = gravity
+                val m = geomagnetic
+                if (g != null && m != null &&
+                    SensorManager.getRotationMatrix(rotationMatrix, null, g, m)
+                ) {
+                    remapToScreen()
+                    publishHeading()
+                }
+            }
+
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    when (event.sensor.type) {
+                        Sensor.TYPE_ROTATION_VECTOR -> {
+                            SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+                            remapToScreen()
+                            publishHeading()
+                        }
+                        Sensor.TYPE_ACCELEROMETER -> {
+                            gravity = lowPass(gravity, event.values)
+                            if (rotationSensor == null) fromAccelAndMag()
+                        }
+                        Sensor.TYPE_MAGNETIC_FIELD -> {
+                            geomagnetic = event.values.clone()
+                            if (rotationSensor == null) fromAccelAndMag()
+                        }
+                    }
+                }
+
+                override fun onAccuracyChanged(sensor: Sensor?, status: Int) {
+                    if (sensor?.type == Sensor.TYPE_MAGNETIC_FIELD ||
+                        sensor?.type == Sensor.TYPE_ROTATION_VECTOR
+                    ) {
+                        accuracy = status
+                    }
+                }
+            }
+
+            if (rotationSensor != null) {
+                manager.registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_GAME)
+                sensorState = SENSOR_WORKING
+            } else {
+                if (accelSensor != null) {
+                    manager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_GAME)
+                }
+                if (magSensor != null) {
+                    manager.registerListener(listener, magSensor, SensorManager.SENSOR_DELAY_GAME)
+                }
+                sensorState = SENSOR_FALLBACK
+            }
+
+            onDispose {
+                manager.unregisterListener(listener)
+            }
+        }
+    }
+
+    val unreliable = accuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW
 
     Column(
-        Modifier.fillMaxSize().padding(20.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text("القبلة", color = HilmText, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         Text(
-            "اتجاه الكعبة من " + Prefs.cityName(ctx) + ": " + qibla.toInt() + "°",
+            "اتجاه الكعبة من " + Prefs.cityName(ctx) + ": " + qibla.roundToInt() +
+                "° من الشمال الحقيقي",
             color = HilmMint,
-            fontSize = 16.sp
+            fontSize = 15.sp,
+            textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(24.dp))
-        Canvas(Modifier.size(260.dp)) {
-            val c = center
-            val radius = size.minDimension / 2f
-            drawCircle(color = HilmGreen, radius = radius, center = c)
-            drawCircle(color = HilmMint.copy(alpha = 0.35f), radius = radius, center = c, style = Stroke(width = 4f))
-            val radians = (needle - 90f) * Math.PI.toFloat() / 180f
-            val tip = Offset(
-                c.x + radius * 0.8f * cos(radians),
-                c.y + radius * 0.8f * sin(radians)
-            )
-            drawLine(color = HilmGold, start = c, end = tip, strokeWidth = 9f)
-            drawCircle(color = HilmGold, radius = 13f, center = tip)
-            drawCircle(color = HilmText.copy(alpha = 0.5f), radius = 6f, center = c)
-        }
         Spacer(Modifier.height(18.dp))
-        Text(
-            if (hasSensor) "حرّك الهاتف على شكل رقم 8 لمعايرة البوصلة"
-            else "لا توجد بوصلة في هذا الهاتف: استخدم الزاوية المكتوبة أعلاه مع بوصلة عادية",
-            color = HilmText.copy(alpha = 0.7f),
-            fontSize = 14.sp
-        )
+
+        if (sensorState == SENSOR_MISSING) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = HilmGreen),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                    Text(
+                        "الهاتف ده مافيهوش بوصلة اتجاه",
+                        color = HilmGold,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "السهم مش هيتحرك. استخدم الزاوية اللي فوق مع بوصلة عادية، أو قف في مكانك وافتح خرائط جوجل.",
+                        color = HilmText,
+                        fontSize = 14.sp
+                    )
+                }
+            }
+        } else if (heading.isNaN()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = HilmGreen),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                    Text(
+                        "بندوّر على البوصلة... حرّك الهاتف شوية.",
+                        color = HilmText,
+                        fontSize = 15.sp
+                    )
+                }
+            }
+        } else {
+            Canvas(Modifier.size(280.dp)) {
+                val c = center
+                val radius = size.minDimension / 2f
+                drawCircle(color = HilmGreen, radius = radius, center = c)
+                drawCircle(
+                    color = HilmMint.copy(alpha = 0.3f),
+                    radius = radius,
+                    center = c,
+                    style = Stroke(width = 4f)
+                )
+                for (tick in 0 until 36) {
+                    val degrees = tick * 10f - heading - 90f
+                    val radians = degrees * Math.PI.toFloat() / 180f
+                    val major = tick % 9 == 0
+                    val inner = radius * if (major) 0.82f else 0.9f
+                    drawLine(
+                        color = if (major) HilmText.copy(alpha = 0.8f) else HilmMint.copy(alpha = 0.35f),
+                        start = Offset(c.x + inner * cos(radians), c.y + inner * sin(radians)),
+                        end = Offset(c.x + radius * 0.97f * cos(radians), c.y + radius * 0.97f * sin(radians)),
+                        strokeWidth = if (major) 4f else 2f
+                    )
+                }
+                val north = ((0f - heading) - 90f) * Math.PI.toFloat() / 180f
+                drawLine(
+                    color = HilmText.copy(alpha = 0.75f),
+                    start = c,
+                    end = Offset(c.x + radius * 0.45f * cos(north), c.y + radius * 0.45f * sin(north)),
+                    strokeWidth = 5f
+                )
+                val toQibla = ((qibla - heading) - 90f) * Math.PI.toFloat() / 180f
+                val tip = Offset(
+                    c.x + radius * 0.78f * cos(toQibla),
+                    c.y + radius * 0.78f * sin(toQibla)
+                )
+                drawLine(color = HilmGold, start = c, end = tip, strokeWidth = 11f)
+                drawCircle(color = HilmGold, radius = 15f, center = tip)
+                drawCircle(color = HilmBg, radius = 9f, center = c)
+                drawCircle(color = HilmGold.copy(alpha = 0.6f), radius = 5f, center = c)
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "اتجاه الهاتف: " + heading.roundToInt() + "°",
+                color = HilmText,
+                fontSize = 16.sp
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                if (unreliable) {
+                    "البوصلة مش معايرة. حرّك الهاتف على شكل رقم 8 كام مرة."
+                } else {
+                    "السهم الذهبي بيشاور على القبلة. لما يجي لفوق، الهاتف بيبقى في اتجاه الكعبة."
+                },
+                color = if (unreliable) HilmGold else HilmText.copy(alpha = 0.7f),
+                fontSize = 14.sp,
+                textAlign = TextAlign.Center
+            )
+            if (sensorState == SENSOR_FALLBACK) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "البوصلة شغالة من حساسات التسارع والمجال المغناطيسي.",
+                    color = HilmText.copy(alpha = 0.5f),
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
     }
 }
 
 @Composable
 private fun AdhkarScreen() {
-    var morning by remember { mutableStateOf(true) }
-    val list = if (morning) Adhkar.morning else Adhkar.evening
-    val counts = remember(morning) { mutableStateMapOf<Int, Int>() }
+    var mode by remember { mutableStateOf("") }
+    if (mode.isEmpty()) {
+        AdhkarChooser(onPick = { mode = it })
+    } else {
+        AdhkarList(mode = mode, onBack = { mode = "" })
+    }
+}
 
-    Column(Modifier.fillMaxSize().padding(14.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = { morning = true },
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("أذكار الصباح")
+@Composable
+private fun AdhkarChooser(onPick: (String) -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
+    ) {
+        Text("الأذكار", color = HilmText, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "اختار أذكار الصباح أو أذكار المساء",
+            color = HilmText.copy(alpha = 0.6f),
+            fontSize = 14.sp
+        )
+        Spacer(Modifier.height(18.dp))
+        AdhkarEntry(
+            title = "أذكار الصباح",
+            subtitle = "من بعد الفجر لحد الضحى",
+            morning = true
+        ) { onPick("morning") }
+        Spacer(Modifier.height(12.dp))
+        AdhkarEntry(
+            title = "أذكار المساء",
+            subtitle = "من بعد العصر لحد المغرب",
+            morning = false
+        ) { onPick("evening") }
+    }
+}
+
+@Composable
+private fun AdhkarEntry(
+    title: String,
+    subtitle: String,
+    morning: Boolean,
+    onClick: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = HilmGreen),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth().clickable { onClick() }
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Canvas(Modifier.size(54.dp)) {
+                val r = size.minDimension / 2f
+                if (morning) {
+                    drawCircle(color = HilmGold, radius = r * 0.42f)
+                    for (i in 0 until 8) {
+                        val a = (i * 45f) * Math.PI.toFloat() / 180f
+                        drawLine(
+                            color = HilmGold,
+                            start = Offset(center.x + r * 0.6f * cos(a), center.y + r * 0.6f * sin(a)),
+                            end = Offset(center.x + r * 0.95f * cos(a), center.y + r * 0.95f * sin(a)),
+                            strokeWidth = 3f
+                        )
+                    }
+                } else {
+                    drawCircle(
+                        color = HilmGold,
+                        radius = r * 0.8f,
+                        center = Offset(center.x - r * 0.1f, center.y)
+                    )
+                    drawCircle(
+                        color = HilmGreen,
+                        radius = r * 0.7f,
+                        center = Offset(center.x + r * 0.3f, center.y - r * 0.15f)
+                    )
+                }
             }
-            Button(
-                onClick = { morning = false },
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("أذكار المساء")
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, color = HilmGold, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, color = HilmMint, fontSize = 13.sp)
             }
         }
-        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun AdhkarList(mode: String, onBack: () -> Unit) {
+    val morning = mode == "morning"
+    val list = Adhkar.byMode(morning)
+    val counts = remember(mode) { mutableStateMapOf<Int, Int>() }
+
+    Column(Modifier.fillMaxSize().padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) {
+                Text("رجوع", color = HilmGold)
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (morning) "أذكار الصباح" else "أذكار المساء",
+                color = HilmText,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Spacer(Modifier.height(8.dp))
         LazyColumn(Modifier.weight(1f)) {
             itemsIndexed(list) { index, dhikr ->
                 val done = counts[index] ?: 0
@@ -491,7 +777,6 @@ private fun AdhkarScreen() {
 private fun SettingsScreen(
     version: Int,
     onPickAudio: () -> Unit,
-    onTestSound: () -> Unit,
     onChanged: () -> Unit,
     onAskNotifications: () -> Unit
 ) {
@@ -500,30 +785,66 @@ private fun SettingsScreen(
     var hour24 by remember(version) { mutableStateOf(Prefs.hour24(ctx)) }
     var vibrate by remember(version) { mutableStateOf(Prefs.vibrate(ctx)) }
     var adjust by remember(version) { mutableIntStateOf(Prefs.hijriAdjust(ctx)) }
+    var playing by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(playing) {
+        if (playing != null) {
+            delay(20_000L)
+            playing = null
+        }
+    }
+
+    fun selectVoice(value: String) {
+        Prefs.setMuezzin(ctx, value)
+        onChanged()
+    }
+
+    fun toggleVoice(value: String) {
+        if (playing == value) {
+            AdhanService.stop(ctx)
+            playing = null
+        } else {
+            Prefs.setMuezzin(ctx, value)
+            AdhanService.preview(ctx)
+            playing = value
+            onChanged()
+        }
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("صوت الأذان", color = HilmText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text(
-            "الصوت الافتراضي للتطبيق. أي صلاة ممكن يكون لها صوت تاني من تحت.",
+            "دوس على اسم الصوت تسمعه، ودوس تاني توقفه.",
             color = HilmText.copy(alpha = 0.6f),
             fontSize = 13.sp
         )
         Spacer(Modifier.height(8.dp))
-        MuezzinRow("أذان Andrewler", Prefs.VOICE_ANDREWLER, muezzin, onChanged)
-        CreditLine("Azan.ogg — Andrewler، ويكيميديا كومنز، رخصة CC BY-SA 4.0")
-        MuezzinRow("أذان المسجد النبوي، المدينة", Prefs.VOICE_MEDINA, muezzin, onChanged)
-        CreditLine("تسجيل ejaz215 من المسجد النبوي، ويكيميديا كومنز (أصله freesound.org/s/33937)، رخصة CC BY 3.0")
-        MuezzinRow("نغمة منبّه الهاتف", "tone", muezzin, onChanged)
-        MuezzinRow("ملف صوتي من هاتفك", "custom", muezzin, onChanged)
+        MuezzinRow(
+            "أذان Andrewler", Prefs.VOICE_ANDREWLER, muezzin,
+            playing == Prefs.VOICE_ANDREWLER,
+            onSelect = { selectVoice(Prefs.VOICE_ANDREWLER) },
+            onTap = { toggleVoice(Prefs.VOICE_ANDREWLER) }
+        )
+        MuezzinRow(
+            "أذان المسجد النبوي، المدينة", Prefs.VOICE_MEDINA, muezzin,
+            playing == Prefs.VOICE_MEDINA,
+            onSelect = { selectVoice(Prefs.VOICE_MEDINA) },
+            onTap = { toggleVoice(Prefs.VOICE_MEDINA) }
+        )
+        MuezzinRow(
+            "نغمة منبّه الهاتف", "tone", muezzin, playing == "tone",
+            onSelect = { selectVoice("tone") },
+            onTap = { toggleVoice("tone") }
+        )
+        MuezzinRow(
+            "ملف صوتي من هاتفك", "custom", muezzin, playing == "custom",
+            onSelect = { selectVoice("custom") },
+            onTap = { toggleVoice("custom") }
+        )
         if (muezzin == "custom") {
             Spacer(Modifier.height(6.dp))
             OutlinedButton(onClick = onPickAudio, modifier = Modifier.fillMaxWidth()) {
                 Text("اختيار ملف صوتي", color = HilmText)
             }
-        }
-        Spacer(Modifier.height(6.dp))
-        OutlinedButton(onClick = onTestSound, modifier = Modifier.fillMaxWidth()) {
-            Text("تجربة الصوت", color = HilmText)
         }
         Spacer(Modifier.height(20.dp))
 
@@ -613,38 +934,50 @@ private fun SettingsScreen(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "أصوات الأذان: Andrewler (Azan.ogg) عبر ويكيميديا كومنز، رخصة CC BY-SA 4.0؛ وتسجيل ejaz215 من المسجد النبوي عبر ويكيميديا كومنز وأصله freesound.org/s/33937، رخصة CC BY 3.0.",
+            "صوت الأذان: Andrewler (Azan.ogg)، ويكيميديا كومنز، رخصة CC BY-SA 4.0.",
+            color = HilmText.copy(alpha = 0.7f),
+            fontSize = 13.sp
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "صوت الأذان: تسجيل ejaz215 من المسجد النبوي، ويكيميديا كومنز (أصله freesound.org/s/33937)، رخصة CC BY 3.0.",
             color = HilmText.copy(alpha = 0.7f),
             fontSize = 13.sp
         )
         Spacer(Modifier.height(6.dp))
-        Text("حلم، الإصدار 1.1", color = HilmText.copy(alpha = 0.5f), fontSize = 13.sp)
+        Text("حلم، الإصدار 1.2", color = HilmText.copy(alpha = 0.5f), fontSize = 13.sp)
     }
 }
 
 @Composable
-private fun MuezzinRow(label: String, value: String, current: String, onChanged: () -> Unit) {
-    val ctx = LocalContext.current
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        RadioButton(
-            selected = current == value,
-            onClick = {
-                Prefs.setMuezzin(ctx, value)
-                onChanged()
-            }
+private fun MuezzinRow(
+    label: String,
+    value: String,
+    current: String,
+    isPlaying: Boolean,
+    onSelect: () -> Unit,
+    onTap: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = current == value, onClick = onSelect)
+        Text(
+            label,
+            color = if (isPlaying) HilmGold else HilmText,
+            fontSize = 16.sp,
+            modifier = Modifier.weight(1f).clickable { onTap() }.padding(vertical = 8.dp)
         )
-        Text(label, color = HilmText, fontSize = 16.sp)
+        if (isPlaying) {
+            Text(
+                "إيقاف",
+                color = HilmGold,
+                fontSize = 13.sp,
+                modifier = Modifier.clickable { onTap() }.padding(6.dp)
+            )
+        }
     }
-}
-
-@Composable
-private fun CreditLine(text: String) {
-    Text(
-        text,
-        color = HilmText.copy(alpha = 0.55f),
-        fontSize = 12.sp,
-        modifier = Modifier.padding(start = 44.dp, end = 4.dp, bottom = 6.dp)
-    )
 }
 
 /** One prayer's own voice: the app default, either bundled voice, or no adhan at all. */
