@@ -21,13 +21,39 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      # The signing key is kept in Actions secrets, never in the repository:
+      #   HILM_KEYSTORE_B64      base64 of the keystore file
+      #   HILM_KEYSTORE_PASSWORD the keystore password
+      #   HILM_KEY_PASSWORD      the key password
+      # Same key on every build, so a new APK installs over the previous one.
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.HILM_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::HILM_KEYSTORE_B64 is not set, so this APK gets the runner's throwaway debug key and will not upgrade over a previous build."
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/hilm-release.jks"
+          echo "HILM_KEYSTORE_PATH=$RUNNER_TEMP/hilm-release.jks" >> "$GITHUB_ENV"
+          echo "Keystore restored: $(stat -c%s "$RUNNER_TEMP/hilm-release.jks") bytes"
+
       - name: Build debug APK
+        env:
+          HILM_KEYSTORE_PASSWORD: ${{ secrets.HILM_KEYSTORE_PASSWORD }}
+          HILM_KEY_PASSWORD: ${{ secrets.HILM_KEY_PASSWORD }}
+          HILM_KEY_ALIAS: hilm
         run: |
           chmod +x ./gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Show APK
         run: ls -l app/build/outputs/apk/debug/
+
+      - name: Show APK signing certificate
+        run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          keytool -printcert -jarfile "$APK" | grep -E 'Owner:|SHA256:' || true
 
       - name: Upload APK
         uses: actions/upload-artifact@v7

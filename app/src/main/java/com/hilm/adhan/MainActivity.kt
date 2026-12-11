@@ -23,7 +23,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -35,6 +39,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -131,7 +136,11 @@ private fun AppRoot(
     var tab by remember { mutableIntStateOf(0) }
     var showCities by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().background(HilmBg)) {
+    // targetSdk 35 draws edge-to-edge: keep the content clear of the status bar and
+    // let the bottom bar pad itself for the system navigation bar.
+    Column(
+        Modifier.fillMaxSize().background(HilmBg).windowInsetsPadding(WindowInsets.statusBars)
+    ) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (showCities) {
                 CityPicker(
@@ -170,7 +179,11 @@ private fun AppRoot(
 private fun BottomBar(tab: Int, onTab: (Int) -> Unit) {
     val labels = listOf("الرئيسية", "القبلة", "الأذكار", "الإعدادات")
     Row(
-        Modifier.fillMaxWidth().background(HilmGreen).padding(vertical = 6.dp),
+        Modifier
+            .fillMaxWidth()
+            .background(HilmGreen)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -490,17 +503,39 @@ private fun SettingsScreen(
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("صوت الأذان", color = HilmText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "الصوت الافتراضي للتطبيق. أي صلاة ممكن يكون لها صوت تاني من تحت.",
+            color = HilmText.copy(alpha = 0.6f),
+            fontSize = 13.sp
+        )
         Spacer(Modifier.height(8.dp))
-        MuezzinRow("مؤذن مدمج في التطبيق", "builtin", muezzin, onChanged)
+        MuezzinRow("أذان Andrewler", Prefs.VOICE_ANDREWLER, muezzin, onChanged)
+        CreditLine("Azan.ogg — Andrewler، ويكيميديا كومنز، رخصة CC BY-SA 4.0")
+        MuezzinRow("أذان المسجد النبوي، المدينة", Prefs.VOICE_MEDINA, muezzin, onChanged)
+        CreditLine("تسجيل ejaz215 من المسجد النبوي، ويكيميديا كومنز (أصله freesound.org/s/33937)، رخصة CC BY 3.0")
         MuezzinRow("نغمة منبّه الهاتف", "tone", muezzin, onChanged)
         MuezzinRow("ملف صوتي من هاتفك", "custom", muezzin, onChanged)
-        Spacer(Modifier.height(6.dp))
-        OutlinedButton(onClick = onPickAudio, modifier = Modifier.fillMaxWidth()) {
-            Text("اختيار ملف صوتي", color = HilmText)
+        if (muezzin == "custom") {
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(onClick = onPickAudio, modifier = Modifier.fillMaxWidth()) {
+                Text("اختيار ملف صوتي", color = HilmText)
+            }
         }
         Spacer(Modifier.height(6.dp))
         OutlinedButton(onClick = onTestSound, modifier = Modifier.fillMaxWidth()) {
             Text("تجربة الصوت", color = HilmText)
+        }
+        Spacer(Modifier.height(20.dp))
+
+        Text("صوت كل صلاة", color = HilmText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "كل صلاة تاخد الصوت الافتراضي، أو صوت تاني، أو من غير أذان خالص.",
+            color = HilmText.copy(alpha = 0.6f),
+            fontSize = 13.sp
+        )
+        Spacer(Modifier.height(4.dp))
+        for (key in PrayerEngine.PRAYER_KEYS) {
+            PrayerVoiceRow(key = key, onChanged = onChanged)
         }
         Spacer(Modifier.height(20.dp))
 
@@ -578,12 +613,12 @@ private fun SettingsScreen(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "التسجيل المدمج للأذان: Aaqib Azeez، عبر ويكيميديا كومنز، رخصة CC0 (ملكية عامة).",
+            "أصوات الأذان: Andrewler (Azan.ogg) عبر ويكيميديا كومنز، رخصة CC BY-SA 4.0؛ وتسجيل ejaz215 من المسجد النبوي عبر ويكيميديا كومنز وأصله freesound.org/s/33937، رخصة CC BY 3.0.",
             color = HilmText.copy(alpha = 0.7f),
             fontSize = 13.sp
         )
         Spacer(Modifier.height(6.dp))
-        Text("حلم، الإصدار 1.0", color = HilmText.copy(alpha = 0.5f), fontSize = 13.sp)
+        Text("حلم، الإصدار 1.1", color = HilmText.copy(alpha = 0.5f), fontSize = 13.sp)
     }
 }
 
@@ -600,6 +635,107 @@ private fun MuezzinRow(label: String, value: String, current: String, onChanged:
         )
         Text(label, color = HilmText, fontSize = 16.sp)
     }
+}
+
+@Composable
+private fun CreditLine(text: String) {
+    Text(
+        text,
+        color = HilmText.copy(alpha = 0.55f),
+        fontSize = 12.sp,
+        modifier = Modifier.padding(start = 44.dp, end = 4.dp, bottom = 6.dp)
+    )
+}
+
+/** One prayer's own voice: the app default, either bundled voice, or no adhan at all. */
+@Composable
+private fun PrayerVoiceRow(key: String, onChanged: () -> Unit) {
+    val ctx = LocalContext.current
+    var open by remember(key) { mutableStateOf(false) }
+    val current = if (!Prefs.enabled(ctx, key)) "silent" else Prefs.prayerVoice(ctx, key)
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(Today.prayerName(key), color = HilmText, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        TextButton(onClick = { open = true }) {
+            Text(prayerVoiceLabel(ctx, current), color = HilmGold, fontSize = 15.sp)
+        }
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            containerColor = HilmGreen,
+            title = { Text("أذان " + Today.prayerName(key), color = HilmText, fontSize = 18.sp) },
+            text = {
+                Column {
+                    PrayerVoiceChoice(
+                        label = "الصوت الافتراضي (" + voiceName(ctx, Prefs.muezzin(ctx)) + ")",
+                        value = Prefs.VOICE_DEFAULT,
+                        current = current
+                    ) { applyPrayerVoice(ctx, key, Prefs.VOICE_DEFAULT); open = false; onChanged() }
+                    PrayerVoiceChoice(
+                        label = "أذان Andrewler",
+                        value = Prefs.VOICE_ANDREWLER,
+                        current = current
+                    ) { applyPrayerVoice(ctx, key, Prefs.VOICE_ANDREWLER); open = false; onChanged() }
+                    PrayerVoiceChoice(
+                        label = "أذان المسجد النبوي، المدينة",
+                        value = Prefs.VOICE_MEDINA,
+                        current = current
+                    ) { applyPrayerVoice(ctx, key, Prefs.VOICE_MEDINA); open = false; onChanged() }
+                    PrayerVoiceChoice(
+                        label = "من غير أذان",
+                        value = "silent",
+                        current = current
+                    ) { applyPrayerVoice(ctx, key, "silent"); open = false; onChanged() }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { open = false }) { Text("إغلاق", color = HilmGold) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PrayerVoiceChoice(
+    label: String,
+    value: String,
+    current: String,
+    onPick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clickable { onPick() }.padding(vertical = 2.dp)
+    ) {
+        RadioButton(selected = current == value, onClick = onPick)
+        Text(label, color = HilmText, fontSize = 15.sp)
+    }
+}
+
+private fun applyPrayerVoice(ctx: Context, key: String, voice: String) {
+    if (voice == "silent") {
+        Prefs.setEnabled(ctx, key, false)
+    } else {
+        Prefs.setPrayerVoice(ctx, key, voice)
+        Prefs.setEnabled(ctx, key, true)
+    }
+    PrayerAlarmScheduler.schedule(ctx, key)
+}
+
+private fun prayerVoiceLabel(ctx: Context, current: String): String = when (current) {
+    "silent" -> "من غير أذان"
+    Prefs.VOICE_ANDREWLER -> "Andrewler"
+    Prefs.VOICE_MEDINA -> "المدينة"
+    else -> "افتراضي"
+}
+
+private fun voiceName(ctx: Context, voice: String): String = when (voice) {
+    Prefs.VOICE_MEDINA -> "المدينة"
+    "tone" -> "نغمة المنبّه"
+    "custom" -> "ملفك الصوتي"
+    else -> "Andrewler"
 }
 
 @Composable

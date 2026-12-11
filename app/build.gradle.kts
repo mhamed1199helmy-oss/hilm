@@ -4,24 +4,48 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// A stable signing key keeps every build upgradable over the last one. The key lives in the
+// repository's Actions secrets (HILM_KEYSTORE_B64 plus its two passwords) and the workflow
+// writes it to a file before the build; nothing secret is committed to the repository.
+// With no secret set the build still runs and falls back to the runner's throwaway debug key.
+val keystoreFile = System.getenv("HILM_KEYSTORE_PATH")?.let { file(it) }
+val keystorePassword = System.getenv("HILM_KEYSTORE_PASSWORD")
+val keystoreKeyAlias = System.getenv("HILM_KEY_ALIAS") ?: "hilm"
+val keystoreKeyPassword = System.getenv("HILM_KEY_PASSWORD")
+val hasSigningKey =
+    keystoreFile != null && keystoreFile.exists() && !keystorePassword.isNullOrEmpty()
+
 android {
     namespace = "com.hilm.adhan"
     compileSdk = 36
+
+    signingConfigs {
+        if (hasSigningKey) {
+            create("hilm") {
+                storeFile = keystoreFile
+                storePassword = keystorePassword
+                keyAlias = keystoreKeyAlias
+                keyPassword = keystoreKeyPassword
+            }
+        }
+    }
 
     defaultConfig {
         applicationId = "com.hilm.adhan"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     buildTypes {
         debug {
             isMinifyEnabled = false
+            if (hasSigningKey) signingConfig = signingConfigs.getByName("hilm")
         }
         release {
             isMinifyEnabled = false
+            if (hasSigningKey) signingConfig = signingConfigs.getByName("hilm")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

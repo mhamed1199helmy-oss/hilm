@@ -84,14 +84,14 @@ class AdhanService : Service() {
             }
             ACTION_PREVIEW -> {
                 startForeground(NOTIF_ID, buildNotification(getString(R.string.preview_title), true))
-                play()
+                play(null)
                 handler.postDelayed(stopRunnable, PREVIEW_MS)
                 return START_NOT_STICKY
             }
             else -> {
                 val key = intent?.getStringExtra("prayer") ?: PrayerEngine.KEY_DHUHR
                 startForeground(NOTIF_ID, buildNotification(Today.prayerName(key), false))
-                play()
+                play(key)
                 if (Prefs.vibrate(this)) vibratePattern()
                 handler.postDelayed(stopRunnable, MAX_PLAY_MS)
                 return START_NOT_STICKY
@@ -104,14 +104,18 @@ class AdhanService : Service() {
         super.onDestroy()
     }
 
-    private fun play() {
+    private fun play(prayerKey: String?) {
         release()
-        when (Prefs.muezzin(this)) {
+        when (val voice = resolveVoice(prayerKey)) {
             "tone" -> playTone()
-            "custom" -> if (!playUri(parseUri(Prefs.customUri(this)))) playBuiltin()
-            else -> playBuiltin()
+            "custom" -> if (!playUri(parseUri(Prefs.customUri(this)))) playBundled(Prefs.VOICE_ANDREWLER)
+            else -> playBundled(voice)
         }
     }
+
+    /** This prayer's own voice if it has one, otherwise the app-wide choice. */
+    private fun resolveVoice(prayerKey: String?): String =
+        if (prayerKey == null) Prefs.muezzin(this) else Prefs.voiceFor(this, prayerKey)
 
     private fun parseUri(s: String): Uri? {
         if (s.isEmpty()) return null
@@ -122,9 +126,10 @@ class AdhanService : Service() {
         }
     }
 
-    private fun playBuiltin() {
+    private fun playBundled(voice: String) {
+        val res = if (voice == Prefs.VOICE_MEDINA) R.raw.voice_medina else R.raw.voice_andrewler
         try {
-            val mp = MediaPlayer.create(this, R.raw.adhan_aaqib)
+            val mp = MediaPlayer.create(this, res)
             if (mp == null) {
                 playTone()
                 return

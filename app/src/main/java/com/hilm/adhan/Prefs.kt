@@ -22,9 +22,35 @@ object Prefs {
             .apply()
     }
 
-    /** "builtin" (bundled CC0 recording), "tone" (phone alarm sound) or "custom" (a file the user picked). */
-    fun muezzin(ctx: Context): String = sp(ctx).getString("muezzin", "builtin") ?: "builtin"
+    /**
+     * The bundled muezzin recordings. Both are free licences; see the credit lines in settings.
+     * [VOICE_ANDREWLER] is the default when nothing has been chosen yet.
+     */
+    const val VOICE_ANDREWLER = "andrewler"
+    const val VOICE_MEDINA = "medina"
+
+    /** Per-prayer value meaning "use the global default". */
+    const val VOICE_DEFAULT = "default"
+
+    /**
+     * The app-wide voice: a bundled voice id, "tone" (the phone's alarm sound),
+     * or "custom" (a file the user picked from the phone).
+     */
+    fun muezzin(ctx: Context): String = sp(ctx).getString("muezzin", VOICE_ANDREWLER) ?: VOICE_ANDREWLER
     fun setMuezzin(ctx: Context, v: String) { sp(ctx).edit().putString("muezzin", v).apply() }
+
+    /** One prayer's own voice: [VOICE_DEFAULT] or a bundled voice id. Silence is [enabled] = false. */
+    fun prayerVoice(ctx: Context, key: String): String =
+        sp(ctx).getString("voice_" + key, VOICE_DEFAULT) ?: VOICE_DEFAULT
+    fun setPrayerVoice(ctx: Context, key: String, v: String) {
+        sp(ctx).edit().putString("voice_" + key, v).apply()
+    }
+
+    /** The voice that actually plays for one prayer, resolving the per-prayer override. */
+    fun voiceFor(ctx: Context, key: String): String {
+        val own = prayerVoice(ctx, key)
+        return if (own == VOICE_ANDREWLER || own == VOICE_MEDINA) own else muezzin(ctx)
+    }
 
     fun customUri(ctx: Context): String = sp(ctx).getString("custom_uri", "") ?: ""
     fun setCustomUri(ctx: Context, v: String) { sp(ctx).edit().putString("custom_uri", v).apply() }
