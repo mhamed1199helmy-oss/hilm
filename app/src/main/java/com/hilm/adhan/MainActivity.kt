@@ -368,7 +368,6 @@ private fun openExactAlarmSettings(ctx: Context) {
     }
 }
 
-@Composable
 private const val SENSOR_WORKING = 0
 private const val SENSOR_MISSING = 1
 private const val SENSOR_FALLBACK = 2
