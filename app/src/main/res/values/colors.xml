@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="hilm_bg">#FF06120C</color>
+    <color name="hilm_green">#FF0A3524</color>
+    <color name="hilm_mint">#FF7EE2B0</color>
+    <color name="hilm_gold">#FFE3C07A</color>
+    <color name="hilm_text">#FFEAF7F0</color>
+    <color name="ic_launcher_background">#FF0A3524</color>
+</resources>

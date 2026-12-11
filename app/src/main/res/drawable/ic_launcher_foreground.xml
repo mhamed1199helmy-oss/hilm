@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- crescent moon -->
+    <path
+        android:fillColor="#FFE3C07A"
+        android:pathData="M54,20 A11,11 0 0,0 54,42 A15,15 0 0,1 54,20 Z" />
+
+    <!-- dome -->
+    <path
+        android:fillColor="#FF7EE2B0"
+        android:pathData="M43,58 a11,11 0 0,1 22,0 z" />
+
+    <!-- mosque body -->
+    <path
+        android:fillColor="#FF7EE2B0"
+        android:pathData="M38,58 h32 v20 h-32 z" />
+
+    <!-- door -->
+    <path
+        android:fillColor="#FF0A3524"
+        android:pathData="M49,78 v-10 a5,5 0 0,1 10,0 v10 z" />
+
+    <!-- left minaret -->
+    <path
+        android:fillColor="#FF7EE2B0"
+        android:pathData="M28,48 h6 v30 h-6 z" />
+    <path
+        android:fillColor="#FFE3C07A"
+        android:pathData="M31,36 l4,12 l-8,0 z" />
+
+    <!-- right minaret -->
+    <path
+        android:fillColor="#FF7EE2B0"
+        android:pathData="M74,48 h6 v30 h-6 z" />
+    <path
+        android:fillColor="#FFE3C07A"
+        android:pathData="M77,36 l4,12 l-8,0 z" />
+
+    <!-- ground -->
+    <path
+        android:fillColor="#FF7EE2B0"
+        android:pathData="M32,78 h44 v4 h-44 z" />
+</vector>

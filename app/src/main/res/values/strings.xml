@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">حلم</string>
+    <string name="channel_name">الأذان</string>
+    <string name="channel_desc">تنبيه الأذان عند دخول وقت الصلاة</string>
+    <string name="notif_text">اضغط لإيقاف الأذان</string>
+    <string name="stop">إيقاف</string>
+    <string name="preview_title">تجربة صوت الأذان</string>
+</resources>
