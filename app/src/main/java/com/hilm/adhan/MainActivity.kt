@@ -95,6 +95,11 @@ class MainActivity : ComponentActivity() {
         tick.intValue = tick.intValue + 1
     }
 
+    private val locationPerm =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            if (result.values.any { it }) detectPlace() else tick.intValue = tick.intValue + 1
+        }
+
     private val pickAudio = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             try {
@@ -110,6 +115,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         askNotificationPermission()
+        if (!Prefs.hasPlace(this)) askLocation()
         setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 HilmTheme {
@@ -118,10 +124,40 @@ class MainActivity : ComponentActivity() {
                         onPickAudio = { pickAudio.launch(arrayOf("audio/*")) },
                         onChanged = { tick.intValue = tick.intValue + 1 },
                         onAskNotifications = { askNotificationPermission() },
+                        onUseMyLocation = { askLocation() },
                         version = version
                     )
                 }
             }
+        }
+    }
+
+    /** Asks for the location permission, or goes straight to a fix when it is already granted. */
+    private fun askLocation() {
+        if (Place.hasPermission(this)) {
+            detectPlace()
+            return
+        }
+        try {
+            locationPerm.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        } catch (e: Exception) {
+            tick.intValue = tick.intValue + 1
+        }
+    }
+
+    /** One fix, saved as the current place, then the whole app re-reads its times. */
+    private fun detectPlace() {
+        Place.detect(this) { city ->
+            if (city != null) {
+                Prefs.setPlace(this, city.name, city.gov, city.lat, city.lon, true)
+                PrayerAlarmScheduler.scheduleAll(this)
+            }
+            tick.intValue = tick.intValue + 1
         }
     }
 
@@ -139,6 +175,7 @@ private fun AppRoot(
     onPickAudio: () -> Unit,
     onChanged: () -> Unit,
     onAskNotifications: () -> Unit,
+    onUseMyLocation: () -> Unit,
     version: Int
 ) {
     val ctx = LocalContext.current
@@ -151,6 +188,15 @@ private fun AppRoot(
         Modifier.fillMaxSize().background(HilmBg).windowInsetsPadding(WindowInsets.statusBars)
     ) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            // The photo sits behind every tab; long text gets a heavier scrim than the times.
+            val scrim = when {
+                showCities -> floatArrayOf(0.86f, 0.84f, 0.90f, 0.96f)
+                tab == 1 -> floatArrayOf(0.62f, 0.48f, 0.58f, 0.92f)
+                tab == 2 -> floatArrayOf(0.82f, 0.80f, 0.86f, 0.95f)
+                tab == 3 -> floatArrayOf(0.84f, 0.82f, 0.88f, 0.96f)
+                else -> floatArrayOf(0.50f, 0.34f, 0.46f, 0.88f)
+            }
+            HilmBackground(scrim[0], scrim[1], scrim[2], scrim[3]) {
             if (showCities) {
                 CityPicker(
                     onBack = { showCities = false },
@@ -162,7 +208,12 @@ private fun AppRoot(
                     }
                 )
             } else if (tab == 0) {
-                HomeScreen(version = version, onOpenCities = { showCities = true }, onChanged = onChanged)
+                HomeScreen(
+                    version = version,
+                    onOpenCities = { showCities = true },
+                    onUseMyLocation = onUseMyLocation,
+                    onChanged = onChanged
+                )
             } else if (tab == 1) {
                 QiblaScreen()
             } else if (tab == 2) {
@@ -174,6 +225,7 @@ private fun AppRoot(
                     onChanged = onChanged,
                     onAskNotifications = onAskNotifications
                 )
+            }
             }
         }
         BottomBar(tab) { index ->
@@ -210,7 +262,12 @@ private fun BottomBar(tab: Int, onTab: (Int) -> Unit) {
 }
 
 @Composable
-private fun HomeScreen(version: Int, onOpenCities: () -> Unit, onChanged: () -> Unit) {
+private fun HomeScreen(
+    version: Int,
+    onOpenCities: () -> Unit,
+    onUseMyLocation: () -> Unit,
+    onChanged: () -> Unit
+) {
     val ctx = LocalContext.current
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -233,25 +290,6 @@ private fun HomeScreen(version: Int, onOpenCities: () -> Unit, onChanged: () -> 
 
     val notificationsOn = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
     val exactOn = PrayerAlarmScheduler.canScheduleExact(ctx)
-    Box(Modifier.fillMaxSize()) {
-        Image(
-            painter = painterResource(R.drawable.home_bg),
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop
-        )
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    listOf(
-                        HilmBg.copy(alpha = 0.50f),
-                        HilmBg.copy(alpha = 0.34f),
-                        HilmBg.copy(alpha = 0.46f),
-                        HilmBg.copy(alpha = 0.88f)
-                    )
-                )
-            )
-        )
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
     ) {
@@ -269,9 +307,17 @@ private fun HomeScreen(version: Int, onOpenCities: () -> Unit, onChanged: () -> 
                 )
                 Text(Prefs.cityGov(ctx), color = HilmMint, fontSize = 14.sp)
             }
-            TextButton(onClick = onOpenCities) {
-                Text("تغيير المدينة", color = HilmGold)
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = onUseMyLocation) {
+                    Text("موقعي", color = HilmGold, fontSize = 14.sp)
+                }
+                TextButton(onClick = onOpenCities) {
+                    Text("المدينة", color = HilmGold, fontSize = 14.sp)
+                }
             }
+        }
+        if (Prefs.autoPlace(ctx)) {
+            Text("الموقع التلقائي من الهاتف", color = HilmMint.copy(alpha = 0.8f), fontSize = 12.sp)
         }
         Spacer(Modifier.height(6.dp))
         Text(hijri, color = HilmGold, fontSize = 15.sp)
@@ -296,7 +342,6 @@ private fun HomeScreen(version: Int, onOpenCities: () -> Unit, onChanged: () -> 
             )
             Spacer(Modifier.height(10.dp))
         }
-    }
     }
 }
 

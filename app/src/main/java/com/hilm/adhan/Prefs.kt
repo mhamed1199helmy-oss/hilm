@@ -19,6 +19,25 @@ object Prefs {
             .putString("city_gov", gov)
             .putFloat("lat", lat.toFloat())
             .putFloat("lon", lon.toFloat())
+            .putBoolean("has_place", true)
+            .putBoolean("auto_place", false)
+            .apply()
+    }
+
+    /** True once the app knows where it is, from the phone or from the city list. */
+    fun hasPlace(ctx: Context): Boolean = sp(ctx).getBoolean("has_place", false)
+
+    /** True when the place came from the phone's location rather than the city list. */
+    fun autoPlace(ctx: Context): Boolean = sp(ctx).getBoolean("auto_place", false)
+
+    fun setPlace(ctx: Context, name: String, gov: String, lat: Double, lon: Double, auto: Boolean) {
+        sp(ctx).edit()
+            .putString("city_name", name)
+            .putString("city_gov", gov)
+            .putFloat("lat", lat.toFloat())
+            .putFloat("lon", lon.toFloat())
+            .putBoolean("has_place", true)
+            .putBoolean("auto_place", auto)
             .apply()
     }
 

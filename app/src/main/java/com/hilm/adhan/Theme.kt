@@ -1,10 +1,19 @@
 package com.hilm.adhan
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -58,4 +67,39 @@ private fun hilmTypography(): Typography {
 @Composable
 fun HilmTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = HilmColors, typography = hilmTypography(), content = content)
+}
+
+/**
+ * The mosque photograph every screen sits on, with a dark scrim whose strength each
+ * screen passes in: light behind the prayer times, heavy behind long text.
+ */
+@Composable
+fun HilmBackground(
+    top: Float = 0.50f,
+    upper: Float = 0.34f,
+    lower: Float = 0.46f,
+    bottom: Float = 0.88f,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(Modifier.fillMaxSize()) {
+        Image(
+            painter = painterResource(R.drawable.home_bg),
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(
+                        HilmBg.copy(alpha = top),
+                        HilmBg.copy(alpha = upper),
+                        HilmBg.copy(alpha = lower),
+                        HilmBg.copy(alpha = bottom)
+                    )
+                )
+            )
+        )
+        content()
+    }
 }
