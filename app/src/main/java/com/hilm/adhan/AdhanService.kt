@@ -30,6 +30,7 @@ class AdhanService : Service() {
         const val ACTION_START = "com.hilm.adhan.action.START"
         const val ACTION_STOP = "com.hilm.adhan.action.STOP"
         const val ACTION_PREVIEW = "com.hilm.adhan.action.PREVIEW"
+        const val ACTION_MUTE = "com.hilm.adhan.action.MUTE"
 
         private const val CHANNEL_ID = "adhan_channel"
         private const val NOTIF_ID = 42
@@ -54,6 +55,15 @@ class AdhanService : Service() {
             }
         }
 
+        /** Toggles the sound of the adhan that is playing right now. */
+        fun mute(ctx: Context) {
+            try {
+                val i = Intent(ctx, AdhanService::class.java).setAction(ACTION_MUTE)
+                ctx.startService(i)
+            } catch (e: Exception) {
+            }
+        }
+
         fun stop(ctx: Context) {
             val i = Intent(ctx, AdhanService::class.java).setAction(ACTION_STOP)
             try {
@@ -64,6 +74,7 @@ class AdhanService : Service() {
     }
 
     private var player: MediaPlayer? = null
+    private var muted = false
     private var ringtone: Ringtone? = null
     private var vibrator: Vibrator? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -80,6 +91,15 @@ class AdhanService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopEverything()
+                return START_NOT_STICKY
+            }
+            ACTION_MUTE -> {
+                muted = !muted
+                val v = if (muted) 0f else 1f
+                try {
+                    player?.setVolume(v, v)
+                } catch (e: Exception) {
+                }
                 return START_NOT_STICKY
             }
             ACTION_PREVIEW -> {
@@ -106,8 +126,9 @@ class AdhanService : Service() {
 
     private fun play(prayerKey: String?) {
         release()
+        muted = false
         when (val voice = resolveVoice(prayerKey)) {
-            "tone" -> playTone()
+            "tone" -> playBundled(Prefs.VOICE_ANDREWLER)
             "custom" -> if (!playUri(parseUri(Prefs.customUri(this)))) playBundled(Prefs.VOICE_ANDREWLER)
             else -> playBundled(voice)
         }

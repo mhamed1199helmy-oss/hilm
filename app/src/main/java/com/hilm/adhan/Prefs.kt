@@ -36,7 +36,11 @@ object Prefs {
      * The app-wide voice: a bundled voice id, "tone" (the phone's alarm sound),
      * or "custom" (a file the user picked from the phone).
      */
-    fun muezzin(ctx: Context): String = sp(ctx).getString("muezzin", VOICE_ANDREWLER) ?: VOICE_ANDREWLER
+    fun muezzin(ctx: Context): String {
+        val v = sp(ctx).getString("muezzin", VOICE_ANDREWLER) ?: VOICE_ANDREWLER
+        // The phone alarm tone is gone from the app; an old choice falls back to the default voice.
+        return if (v == "tone") VOICE_ANDREWLER else v
+    }
     fun setMuezzin(ctx: Context, v: String) { sp(ctx).edit().putString("muezzin", v).apply() }
 
     /** One prayer's own voice: [VOICE_DEFAULT] or a bundled voice id. Silence is [enabled] = false. */

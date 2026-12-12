@@ -1,9 +1,14 @@
 package com.hilm.adhan
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 
 val HilmBg = Color(0xFF06120C)
 val HilmGreen = Color(0xFF0A3524)
@@ -22,7 +27,35 @@ private val HilmColors = darkColorScheme(
     onSurface = HilmText
 )
 
+/** Noto Kufi Arabic, bundled under the SIL Open Font License 1.1 (see NOTO_KUFI_OFL.txt). */
+val HilmFont = FontFamily(
+    Font(R.font.noto_kufi_arabic_regular, FontWeight.Normal),
+    Font(R.font.noto_kufi_arabic_bold, FontWeight.Bold)
+)
+
+private fun hilmTypography(): Typography {
+    val d = Typography()
+    fun TextStyle.f() = copy(fontFamily = HilmFont)
+    return Typography(
+        displayLarge = d.displayLarge.f(),
+        displayMedium = d.displayMedium.f(),
+        displaySmall = d.displaySmall.f(),
+        headlineLarge = d.headlineLarge.f(),
+        headlineMedium = d.headlineMedium.f(),
+        headlineSmall = d.headlineSmall.f(),
+        titleLarge = d.titleLarge.f(),
+        titleMedium = d.titleMedium.f(),
+        titleSmall = d.titleSmall.f(),
+        bodyLarge = d.bodyLarge.f(),
+        bodyMedium = d.bodyMedium.f(),
+        bodySmall = d.bodySmall.f(),
+        labelLarge = d.labelLarge.f(),
+        labelMedium = d.labelMedium.f(),
+        labelSmall = d.labelSmall.f()
+    )
+}
+
 @Composable
 fun HilmTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = HilmColors, content = content)
+    MaterialTheme(colorScheme = HilmColors, typography = hilmTypography(), content = content)
 }

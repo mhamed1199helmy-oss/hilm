@@ -20,6 +20,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.core.app.NotificationManagerCompat
+import android.app.NotificationManager
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -225,6 +231,27 @@ private fun HomeScreen(version: Int, onOpenCities: () -> Unit, onChanged: () -> 
     }
     val hour24 = Prefs.hour24(ctx)
 
+    val notificationsOn = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+    val exactOn = PrayerAlarmScheduler.canScheduleExact(ctx)
+    Box(Modifier.fillMaxSize()) {
+        Image(
+            painter = painterResource(R.drawable.home_bg),
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(
+                        HilmBg.copy(alpha = 0.50f),
+                        HilmBg.copy(alpha = 0.34f),
+                        HilmBg.copy(alpha = 0.46f),
+                        HilmBg.copy(alpha = 0.88f)
+                    )
+                )
+            )
+        )
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
     ) {
@@ -260,9 +287,16 @@ private fun HomeScreen(version: Int, onOpenCities: () -> Unit, onChanged: () -> 
             color = HilmText.copy(alpha = 0.6f),
             fontSize = 13.sp
         )
-        Spacer(Modifier.height(18.dp))
-        AlarmStatusCard()
-        Spacer(Modifier.height(10.dp))
+        if (!notificationsOn || !exactOn) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "الأذان مش هيشتغل غير لما تسمح بالإشعارات والمنبهات الدقيقة من الإعدادات",
+                color = HilmGold,
+                fontSize = 13.sp
+            )
+            Spacer(Modifier.height(10.dp))
+        }
+    }
     }
 }
 
@@ -331,26 +365,22 @@ private fun PrayerRow(key: String, minutes: Int, hour24: Boolean, onChanged: () 
     }
 }
 
-@Composable
-private fun AlarmStatusCard() {
-    val ctx = LocalContext.current
-    val exact = PrayerAlarmScheduler.canScheduleExact(ctx)
-    Card(
-        colors = CardDefaults.cardColors(containerColor = HilmGreen),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Text(
-                if (exact) "المنبهات الدقيقة مفعّلة" else "المنبهات الدقيقة غير مفعّلة: قد يتأخر الأذان",
-                color = if (exact) HilmMint else HilmGold,
-                fontSize = 14.sp
-            )
-            if (!exact) {
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = { openExactAlarmSettings(ctx) }) {
-                    Text("السماح بالمنبهات الدقيقة", color = HilmText)
-                }
+
+private fun openFullScreenIntentSettings(ctx: Context) {
+    if (Build.VERSION.SDK_INT >= 34) {
+        try {
+            val i = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+            i.data = Uri.parse("package:" + ctx.packageName)
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(i)
+        } catch (e: Exception) {
+            try {
+                ctx.startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (e2: Exception) {
             }
         }
     }
@@ -830,11 +860,6 @@ private fun SettingsScreen(
             onTap = { toggleVoice(Prefs.VOICE_MEDINA) }
         )
         MuezzinRow(
-            "نغمة منبّه الهاتف", "tone", muezzin, playing == "tone",
-            onSelect = { selectVoice("tone") },
-            onTap = { toggleVoice("tone") }
-        )
-        MuezzinRow(
             "ملف صوتي من هاتفك", "custom", muezzin, playing == "custom",
             onSelect = { selectVoice("custom") },
             onTap = { toggleVoice("custom") }
@@ -905,6 +930,25 @@ private fun SettingsScreen(
         OutlinedButton(onClick = { openExactAlarmSettings(ctx) }, modifier = Modifier.fillMaxWidth()) {
             Text("إعدادات المنبهات الدقيقة", color = HilmText)
         }
+        if (Build.VERSION.SDK_INT >= 34) {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val fsiOn = nm?.canUseFullScreenIntent() ?: true
+            Spacer(Modifier.height(10.dp))
+            Text(
+                if (fsiOn) "شاشة الأذان كاملة: مفعّلة" else "شاشة الأذان كاملة: مقفولة",
+                color = if (fsiOn) HilmMint else HilmGold,
+                fontSize = 15.sp
+            )
+            if (!fsiOn) {
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { openFullScreenIntentSettings(ctx) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("السماح بشاشة الأذان كاملة", color = HilmText)
+                }
+            }
+        }
         Spacer(Modifier.height(20.dp))
 
         Text("التاريخ الهجري", color = HilmText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -944,7 +988,19 @@ private fun SettingsScreen(
             fontSize = 13.sp
         )
         Spacer(Modifier.height(6.dp))
-        Text("حلم، الإصدار 1.2", color = HilmText.copy(alpha = 0.5f), fontSize = 13.sp)
+        Text(
+            "صورة الغلاف: قاعة الصلاة والمحراب في مدرسة بوعنانية، فاس، للمصور Timothy A. Gonsalves، ويكيميديا كومنز، رخصة CC BY-SA 4.0.",
+            color = HilmText.copy(alpha = 0.7f),
+            fontSize = 13.sp
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "خط الواجهة: Noto Kufi Arabic، رخصة SIL Open Font License 1.1.",
+            color = HilmText.copy(alpha = 0.7f),
+            fontSize = 13.sp
+        )
+        Spacer(Modifier.height(6.dp))
+        Text("حلم، الإصدار 1.3", color = HilmText.copy(alpha = 0.5f), fontSize = 13.sp)
     }
 }
 
