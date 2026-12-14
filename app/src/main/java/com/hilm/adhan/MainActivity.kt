@@ -72,6 +72,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -193,7 +194,8 @@ private fun AppRoot(
                 showCities -> floatArrayOf(0.86f, 0.84f, 0.90f, 0.96f)
                 tab == 1 -> floatArrayOf(0.62f, 0.48f, 0.58f, 0.92f)
                 tab == 2 -> floatArrayOf(0.82f, 0.80f, 0.86f, 0.95f)
-                tab == 3 -> floatArrayOf(0.84f, 0.82f, 0.88f, 0.96f)
+                tab == 3 -> floatArrayOf(0.86f, 0.84f, 0.90f, 0.96f)
+                tab == 4 -> floatArrayOf(0.84f, 0.82f, 0.88f, 0.96f)
                 else -> floatArrayOf(0.50f, 0.34f, 0.46f, 0.88f)
             }
             HilmBackground(scrim[0], scrim[1], scrim[2], scrim[3]) {
@@ -218,6 +220,8 @@ private fun AppRoot(
                 QiblaScreen()
             } else if (tab == 2) {
                 AdhkarScreen()
+            } else if (tab == 3) {
+                StoriesScreen()
             } else {
                 SettingsScreen(
                     version = version,
@@ -236,8 +240,126 @@ private fun AppRoot(
 }
 
 @Composable
+private fun StoriesScreen() {
+    var open by remember { mutableStateOf(-1) }
+    val story = Stories.all.firstOrNull { it.id == open }
+    if (story == null) {
+        StoriesList(onOpen = { open = it })
+    } else {
+        StoryReader(story = story, onBack = { open = -1 })
+    }
+}
+
+/** "دقيقة" / "دقيقتان" / "٣ دقائق" without a library. */
+private fun readingTime(minutes: Int): String = when {
+    minutes <= 1 -> "دقيقة واحدة"
+    minutes == 2 -> "دقيقتان"
+    minutes <= 10 -> minutes.toString() + " دقائق"
+    else -> minutes.toString() + " دقيقة"
+}
+
+@Composable
+private fun StoriesList(onOpen: (Int) -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("قصص", color = HilmText, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "قصص من القرآن والسيرة، كل قصة بمصدرها.",
+            color = HilmText.copy(alpha = 0.6f),
+            fontSize = 13.sp
+        )
+        Spacer(Modifier.height(14.dp))
+        StoryGroup("قصص الأنبياء", Stories.byGroup(Stories.PROPHETS), onOpen)
+        Spacer(Modifier.height(18.dp))
+        StoryGroup("قصص الصحابة والسيرة", Stories.byGroup(Stories.COMPANIONS), onOpen)
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun StoryGroup(title: String, stories: List<Story>, onOpen: (Int) -> Unit) {
+    Text(title, color = HilmGold, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(8.dp))
+    for (story in stories) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(HilmGreen)
+                .clickable { onOpen(story.id) }
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Text(story.title, color = HilmText, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text("قراءة " + readingTime(story.minutes), color = HilmMint, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun StoryReader(story: Story, onBack: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 34.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) {
+                Text("رجوع", color = HilmGold)
+            }
+            Spacer(Modifier.width(4.dp))
+            Text(
+                if (story.group == Stories.PROPHETS) "قصص الأنبياء" else "قصص الصحابة والسيرة",
+                color = HilmMint.copy(alpha = 0.8f),
+                fontSize = 12.sp
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(story.title, color = HilmGold, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(14.dp))
+        for (paragraph in story.body.split("\n\n")) {
+            Text(
+                paragraph,
+                color = HilmText,
+                fontSize = 17.sp,
+                lineHeight = 30.sp,
+                textAlign = TextAlign.Justify
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+        Spacer(Modifier.height(6.dp))
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(HilmGreen)
+                .padding(14.dp)
+        ) {
+            Text("العبرة", color = HilmGold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                story.lesson,
+                color = HilmText,
+                fontSize = 16.sp,
+                lineHeight = 28.sp,
+                textAlign = TextAlign.Justify
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            "المصدر: " + story.source,
+            color = HilmText.copy(alpha = 0.55f),
+            fontSize = 12.sp,
+            lineHeight = 20.sp
+        )
+        Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
 private fun BottomBar(tab: Int, onTab: (Int) -> Unit) {
-    val labels = listOf("الرئيسية", "القبلة", "الأذكار", "الإعدادات")
+    val labels = listOf("الرئيسية", "القبلة", "الأذكار", "قصص", "الإعدادات")
     Row(
         Modifier
             .fillMaxWidth()
@@ -251,10 +373,10 @@ private fun BottomBar(tab: Int, onTab: (Int) -> Unit) {
             Text(
                 label,
                 color = if (index == tab) HilmGold else HilmText.copy(alpha = 0.6f),
-                fontSize = 15.sp,
+                fontSize = 14.sp,
                 fontWeight = if (index == tab) FontWeight.Bold else FontWeight.Normal,
                 modifier = Modifier
-                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                    .padding(horizontal = 5.dp, vertical = 10.dp)
                     .clickable { onTab(index) }
             )
         }
@@ -1035,6 +1157,12 @@ private fun SettingsScreen(
         Spacer(Modifier.height(6.dp))
         Text(
             "صورة الغلاف: قاعة الصلاة والمحراب في مدرسة بوعنانية، فاس، للمصور Timothy A. Gonsalves، ويكيميديا كومنز، رخصة CC BY-SA 4.0.",
+            color = HilmText.copy(alpha = 0.7f),
+            fontSize = 13.sp
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "نص القرآن: مشروع تنزيل، tanzil.net، رخصة CC BY 3.0. متون الأحاديث من الصحيحين والسنن، وهي ملك عام.",
             color = HilmText.copy(alpha = 0.7f),
             fontSize = 13.sp
         )
